@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>音程 耳トレーニング ゲーム</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center py-8 px-4">
+  <h1 class="text-3xl font-bold mb-2 text-yellow-400">🎵 音程 耳トレーニング</h1>
+  <p class="text-gray-400 mb-6 text-sm">2つの音を聴いて、高い方を選ぼう！</p>
+
+  <!-- 難易度選択 -->
+  <div class="flex gap-3 mb-6" role="group" aria-label="難易度選択">
+    <button id="btnEasy" onclick="setDifficulty('easy')"
+      class="px-5 py-2 rounded-full font-bold border-2 border-green-400 text-green-400 hover:bg-green-400 hover:text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-green-300"
+      aria-pressed="true">
+      初級（半音差大）
+    </button>
+    <button id="btnHard" onclick="setDifficulty('hard')"
+      class="px-5 py-2 rounded-full font-bold border-2 border-red-400 text-red-400 hover:bg-red-400 hover:text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-red-300"
+      aria-pressed="false">
+      上級（セント差小）
+    </button>
+  </div>
+
+  <!-- 問題エリア -->
+  <div class="bg-gray-800 rounded-2xl p-8 w-full max-w-md mb-6 text-center shadow-xl">
+    <div id="statusText" class="text-gray-400 mb-4 text-sm">「再生」ボタンで音を鳴らしてください</div>
+
+    <button id="btnPlay" onclick="playQuestion()"
+      class="bg-yellow-400 text-gray-900 font-bold px-8 py-3 rounded-full text-lg hover:bg-yellow-300 transition mb-6 focus:outline-none focus:ring-4 focus:ring-yellow-200"
+      aria-label="2つの音を再生する">
+      ▶ 再生
+    </button>
+
+    <div class="flex gap-4 justify-center" role="group" aria-label="回答選択">
+      <button id="btnA" onclick="answer('A')" disabled
+        class="flex-1 py-4 rounded-xl font-bold text-xl bg-blue-700 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed transition focus:outline-none focus:ring-4 focus:ring-blue-300"
+        aria-label="音A（最初の音）が高い">
+        音 A
+      </button>
+      <button id="btnB" onclick="answer('B')" disabled
+        class="flex-1 py-4 rounded-xl font-bold text-xl bg-purple-700 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed transition focus:outline-none focus:ring-4 focus:ring-purple-300"
+        aria-label="音B（2番目の音）が高い">
+        音 B
+      </button>
+    </div>
+
+    <div id="feedback" class="mt-4 text-lg font-bold hidden" aria-live="polite"></div>
+  </div>
+
+  <!-- スコア -->
+  <div class="bg-gray-800 rounded-2xl p-6 w-full max-w-md mb-6 shadow-xl">
+    <h2 class="text-lg font-bold text-yellow-400 mb-3">📊 本日のスコア</h2>
+    <div class="flex justify-around text-center">
+      <div>
+        <div class="text-3xl font-bold text-green-400" id="scoreCorrect">0</div>
+        <div class="text-xs text-gray-400 mt-1">正解</div>
+      </div>
+      <div>
+        <div class="text-3xl font-bold text-red-400" id="scoreWrong">0</div>
+        <div class="text-xs text-gray-400 mt-1">不正解</div>
+      </div>
+      <div>
+        <div class="text-3xl font-bold text-yellow-400" id="scoreRate">-%</div>
+        <div class="text-xs text-gray-400 mt-1">正解率</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 正答率グラフ -->
+  <div class="bg-gray-800 rounded-2xl p-6 w-full max-w-md shadow-xl">
+    <h2 class="text-lg font-bold text-yellow-400 mb-4">📈 正答率の推移（最近10セッション）</h2>
+    <div id="chartArea" class="flex items-end gap-1 h-32" aria-label="正答率グラフ">
+      <!-- bars rendered by JS -->
+    </div>
+    <div class="text-xs text-gray-500 mt-2 text-center">各バーはセッション終了時に記録</div>
+    <button onclick="resetHistory()"
+      class="mt-4 w-full py-2 text-sm text-gray-400 border border-gray-600 rounded-lg hover:border-gray-400 transition focus:outline-none focus:ring-2 focus:ring-gray-400"
+      aria-label="履歴をリセットする">
+      履歴リセット
+    </button>
+  </div>
+
+  <script>
+    // ====== State ======
+    let audioCtx = null;
+    let difficulty = 'easy';
+    let freqA = 0, freqB = 0, correctAnswer = '';
+    let sessionCorrect = 0, sessionWrong = 0;
+    let questionPlayed = false;
+
+    // ====== Audio ======
+    function getAudioCtx() {
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playTone(freq, startTime, duration) {
+      const ctx = getAudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0, startTime);
+      gain.gain.linearRampToValueAtTime(0.4, startTime + 0.05);
+      gain.gain.setValueAtTime(0.4, startTime + duration - 0.05);
+      gain.gain.linearRampToValueAtTime(0, startTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration);
+    }
+
+    // ====== Frequency Helpers ======
+    function midiToFreq(midi) {
+      return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+
+    function centsToFreq(baseFreq, cents) {
+      return baseFreq * Math.pow(2, cents / 1200);
+    }
+
+    function generateQuestion() {
+      if (difficulty === 'easy') {
+        // 半音差: 2〜7半音差のランダム
+        const baseMidi = Math.floor(Math.random() * 24) + 57; // C4〜B5
+        const diff = Math.floor(Math.random() * 6) + 2; // 2〜7半音
+        const midiA = baseMidi;
+        const midiB = baseMidi + diff;
+        freqA = midiToFreq(midiA);
+        freqB = midiToFreq(midiB);
+      } else {
+        // 上級: 10〜50セント差
+        const baseMidi = Math.floor(Math.random() * 24) + 57;
+        const baseFreq = midiToFreq(baseMidi);
+        const centsDiff = Math.floor(Math.random() * 41) + 10; // 10〜50セント
+        freqA = baseFreq;
+        freqB = centsToFreq(baseFreq, centsDiff);
+      }
+
+      // ランダムにAとBを入れ替え
+      if (Math.random() < 0.5) {
+        [freqA, freqB] = [freqB, freqA];
+        correctAnswer = freqA > freqB ? 'A' : 'B';
+      } else {
+        correctAnswer = freqA > freqB ? 'A' : 'B';
+      }
+    }
+
+    function playQuestion() {
+      generateQuestion();
+      questionPlayed = true;
+
+      const ctx = getAudioCtx();
+      const now = ctx.currentTime;
+      playTone(freqA, now + 0.1, 0.8);
+      playTone(freqB, now + 1.2, 0.8);
+
+      document.getElementById('btnA').disabled = false;
+      document.getElementById('btnB').disabled = false;
+      document.getElementById('feedback').classList.add('hidden');
+      document.getElementById('statusText').textContent = '音A → 音B の順で鳴りました。どちらが高い？';
+    }
+
+    // ====== Answer ======
+    function answer(choice) {
+      if (!questionPlayed) return;
+      document.getElementById('btnA').disabled = true;
+      document.getElementById('btnB').disabled = true;
+      questionPlayed = false;
+
+      const feedback = document.getElementById('feedback');
+      feedback.classList.remove('hidden');
+
+      if (choice === correctAnswer) {
+        sessionCorrect++;
+        feedback.textContent = '✅ 正解！';
+        feedback.className = 'mt-4 text-lg font-bold text-green-400';
+      } else {
+        sessionWrong++;
+        feedback.textContent = `❌ 不正解。正しくは 音${correctAnswer} が高い`;
+        feedback.className = 'mt-4 text-lg font-bold text-red-400';
+      }
+
+      updateScore();
+      document.getElementById('statusText').textContent = '「再生」で次の問題へ';
+
+      // セッション10問ごとに履歴保存
+      if ((sessionCorrect + sessionWrong) % 10 === 0) {
+        saveSession();
+      }
+    }
+
+    function updateScore() {
+      const total = sessionCorrect + sessionWrong;
+      document.getElementById('scoreCorrect').textContent = sessionCorrect;
+      document.getElementById('scoreWrong').textContent = sessionWrong;
+      document.getElementById('scoreRate').textContent = total > 0
+        ? Math.round(sessionCorrect / total * 100) + '%'
+        : '-%';
+    }
+
+    // ====== Difficulty ======
+    function setDifficulty(level) {
+      difficulty = level;
+      document.getElementById('btnEasy').setAttribute('aria-pressed', level === 'easy' ? 'true' : 'false');
+      document.getElementById('btnHard').setAttribute('aria-pressed', level === 'hard' ? 'true' : 'false');
+      document.getElementById('btnEasy').classList.toggle('bg-green-400', level === 'easy');
+      document.getElementById('btnEasy').classList.toggle('text-gray-900', level === 'easy');
+      document.getElementById('btnHard').classList.toggle('bg-red-400', level === 'hard');
+      document.getElementById('btnHard').classList.toggle('text-gray-900', level === 'hard');
+    }
+
+    // ====== LocalStorage ======
+    function saveSession() {
+      const total = sessionCorrect + sessionWrong;
+      if (total === 0) return;
+      const rate = Math.round(sessionCorrect / total * 100);
+      const history = getHistory();
+      history.push({ date: new Date().toLocaleDateString('ja-JP'), rate, difficulty });
+      if (history.length > 10) history.shift();
+      localStorage.setItem('pitchTrainerHistory', JSON.stringify(history));
+      renderChart();
+    }
+
+    function getHistory() {
+      try {
+        return JSON.parse(localStorage.getItem('pitchTrainerHistory') || '[]');
+      } catch { return []; }
+    }
+
+    function resetHistory() {
+      if (!confirm('履歴をリセットしますか？')) return;
+      localStorage.removeItem('pitchTrainerHistory');
+      sessionCorrect = 0;
+      sessionWrong = 0;
+      updateScore();
+      renderChart();
+    }
+
+    function renderChart() {
+      const history = getHistory();
+      const area = document.getElementById('chartArea');
+      area.innerHTML = '';
+
+      if (history.length === 0) {
+        area.innerHTML = '<div class="text-gray-500 text-sm w-full text-center self-center">10問ごとに記録されます</div>';
+        return;
+      }
+
+      history.forEach((entry, i) => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'flex-1 flex flex-col items-center gap-1';
+
+        const bar = document.createElement('div');
+        const h = Math.max(4, Math.round(entry.rate * 1.2)); // max ~120px for 100%
+        bar.style.height = h + 'px';
+        bar.style.width = '100%';
+        bar.className = entry.rate >= 70 ? 'bg-green-500 rounded-t' : entry.rate >= 50 ? 'bg-yellow-500 rounded-t' : 'bg-red-500 rounded-t';
+        bar.setAttribute('role', 'img');
+        bar.setAttribute('aria-label', `セッション${i + 1}: ${entry.rate}%`);
+        bar.title = `${entry.date} ${entry.rate}%`;
+
+        const label = document.createElement('div');
+        label.className = 'text-xs text-gray-400';
+        label.textContent = entry.rate + '%';
+
+        wrapper.appendChild(bar);
+        wrapper.appendChild(label);
+        area.appendChild(wrapper);
+      });
+    }
+
+    // ====== Init ======
+    setDifficulty('easy');
+    renderChart();
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement.id !== 'btnA' && document.activeElement.id !== 'btnB') playQuestion(); }
+      if (e.key === 'ArrowLeft' || e.key === 'a') { if (!document.getElementById('btnA').disabled) answer('A'); }
+      if (e.key === 'ArrowRight' || e.key === 'd') { if (!document.getElementById('btnB').disabled) answer('B'); }
+    });
+  </script>
+</body>
+</html>
